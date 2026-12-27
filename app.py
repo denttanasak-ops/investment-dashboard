@@ -1595,7 +1595,37 @@ def quality_table_style(display_df, raw_df):
 # LOAD ALL DATA ONCE
 # =====================================================
 
+def apply_dime_csv(base, uploaded):
+    uploaded.seek(0)
+    cols = ["Ticker", "Quantity", "AvgCost", "Currency"]
+    data = pd.read_csv(uploaded, usecols=cols, dtype=str, keep_default_na=False, nrows=501)
+    symbols = data["Ticker"].str.strip().str.upper()
+    if (not 1 <= len(data) <= 500 or symbols.duplicated().any()
+            or not symbols.str.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}").all()
+            or not data["Currency"].str.strip().str.upper().eq("USD").all()):
+        raise ValueError("Invalid holdings")
+    for col in ["Quantity", "AvgCost"]:
+        data[col] = pd.to_numeric(data[col], errors="raise")
+        if not (np.isfinite(data[col]) & data[col].gt(0)).all():
+            raise ValueError("Invalid amount")
+    data = data.assign(Ticker=symbols, Currency="USD", Broker="Dime", ManualPrice=0.0)
+    old = base["Broker"].str.lower().eq("dime") & base["Currency"].eq("USD")
+    return pd.concat([base.loc[~old], data], ignore_index=True)
+
+
+uploaded_portfolio = st.sidebar.file_uploader(
+    "พอร์ตจำลอง Dime • หุ้นสหรัฐ (CSV)", type=["csv"],
+    help="Ticker, Quantity, AvgCost, Currency (USD) • แทนที่หุ้น Dime USD ทั้งชุดในเซสชันนี้เท่านั้น ลบไฟล์เพื่อกลับไปใช้ชีตเดิม",
+)
 portfolio_raw = load_portfolio()
+if uploaded_portfolio is not None:
+    try:
+        portfolio_raw = apply_dime_csv(portfolio_raw, uploaded_portfolio)
+    except (ValueError, OverflowError):
+        st.error("ตรวจไฟล์ CSV ให้มี Ticker ไม่ซ้ำ, Quantity และ AvgCost เป็นเลขบวก และ Currency เป็น USD")
+        st.stop()
+    st.sidebar.success("ใช้พอร์ตจำลอง Dime จาก CSV เฉพาะเซสชันนี้")
+
 banks = load_banks()
 properties = load_properties()
 mortgage = load_mortgage()
