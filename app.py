@@ -1665,7 +1665,7 @@ st.sidebar.metric("Property Equity", format_thb(property_equity))
 # TABS
 # =====================================================
 
-tab_wealth, tab_portfolio, tab_news, tab_macro, tab_watchlist, tab_options, tab_market = st.tabs([
+tab_wealth, tab_portfolio, tab_news, tab_macro, tab_watchlist, tab_options, tab_market, tab_thesis = st.tabs([
     "💰 My Wealth",
     "📈 Portfolio Dashboard",
     "📰 Portfolio News",
@@ -1673,6 +1673,7 @@ tab_wealth, tab_portfolio, tab_news, tab_macro, tab_watchlist, tab_options, tab_
     "👀 Watchlist",
     "🧨 Options War Room",
     "🔎 Market Analysis",
+    "🔬 Investment Thesis",
 ])
 
 
@@ -2563,3 +2564,76 @@ with tab_market:
 
                 st.subheader("Risk Metrics")
                 st.dataframe(risk_df.round(2), use_container_width=True, hide_index=True)
+
+
+THESIS_BOOK = "https://docs.google.com/spreadsheets/d/1EcwIEZyaTbBiVKyak0IzxjmswYaycoofNCTwAZRfRt8"
+THESIS_FIELDS = "Date Ticker Status Rivalry Entrants Suppliers Buyers Substitutes Alert Thesis Business Financials RivalryEvidence EntrantsEvidence SuppliersEvidence BuyersEvidence SubstitutesEvidence Changes KPI Invalidation Sources".split()
+FORCES = THESIS_FIELDS[3:8]
+
+
+def read_thesis_history(upload):
+    upload.seek(0)
+    df = pd.read_csv(upload, dtype=str, keep_default_na=False, usecols=THESIS_FIELDS)
+    df = df[THESIS_FIELDS].copy()
+    df["Date"] = pd.to_datetime(df["Date"], format="%Y-%m-%d", errors="raise")
+    df["Ticker"] = df["Ticker"].str.strip().str.upper()
+    if df["Date"].isna().any() or df["Ticker"].eq("").any() or df.duplicated(["Date", "Ticker"]).any():
+        raise ValueError("Invalid date or ticker")
+    for field in FORCES:
+        values = pd.to_numeric(df[field].replace({"N/A": None, "": None}), errors="raise")
+        if not values.dropna().isin(range(1, 6)).all():
+            raise ValueError("Invalid pressure")
+        df[field] = values
+    return df.sort_values(["Date", "Ticker"])
+
+
+def show_thesis():
+    st.subheader("Investment Thesis • Five Forces")
+    st.caption("คะแนน 1–5 ยิ่งสูงยิ่งกดดันกำไร • N/A เมื่อหลักฐานไม่พอ")
+    view = st.radio("มุมมอง", ["ภาพรวม", "กราฟย้อนหลัง", "รายละเอียด", "วิเคราะห์จาก CSV"], horizontal=True)
+    if view != "วิเคราะห์จาก CSV":
+        gid = {"ภาพรวม": 101, "กราฟย้อนหลัง": 102, "รายละเอียด": 1574884494}[view]
+        sheet = f"{THESIS_BOOK}/edit#gid={gid}"
+        st.markdown(f"[เปิดใน Google Sheets]({sheet})")
+        st.caption("ใช้บัญชี Google ที่มีสิทธิ์ หากหน้าว่างให้เปิดลิงก์ด้านบน เปลี่ยนหุ้นในแท็บ Trend ช่อง A2 ได้ใน Google Sheets")
+        components.iframe(f"{THESIS_BOOK}/preview?gid={gid}#gid={gid}", height=670, scrolling=True)
+        return
+    st.caption("ดาวน์โหลดแท็บ History เป็น CSV แล้วเลือกไฟล์เพื่อดูรายละเอียดและกราฟรายบริษัทในเซสชันนี้")
+    upload = st.file_uploader("History.csv", type=["csv"], key="thesis_history")
+    if upload is None:
+        return
+    try:
+        history = read_thesis_history(upload)
+    except (ValueError, OverflowError):
+        st.error("ตรวจหัวตาราง History วันที่ คะแนน 1–5 และรายการหุ้นซ้ำในวันเดียวกัน")
+        return
+    if history.empty:
+        st.info("รอรายงานแรก")
+        return
+    latest = history[history.Date == history.Date.max()]
+    st.caption(f"รอบ {latest.Date.iloc[0]:%Y-%m-%d} • {len(latest)} บริษัท")
+    for row in latest.itertuples():
+        if row.Alert.strip() or row.Status in ("อ่อนลง", "ถูกหักล้าง"):
+            st.warning(f"{row.Ticker} • {row.Status} {row.Alert}")
+    st.dataframe(latest[["Ticker", "Status", *FORCES, "Alert"]], hide_index=True)
+    ticker = st.selectbox("เลือกบริษัท", history.Ticker.unique(), key="thesis_company")
+    series = history[history.Ticker == ticker]
+    last = series.iloc[-1]
+    st.write(f"{ticker} • {last.Date:%Y-%m-%d} • {last.Status}")
+    if last.Date != history.Date.max():
+        st.info("ไม่มีหุ้นนี้ในรายงานรอบล่าสุด")
+    st.write(last.Thesis)
+    fig = go.Figure()
+    for field in FORCES:
+        fig.add_scatter(x=series.Date, y=series[field], name=field, mode="lines+markers")
+    fig.update_yaxes(range=[0.8, 5.2], dtick=1)
+    fig.update_xaxes(tickformat="%d %b %Y")
+    st.plotly_chart(fig, use_container_width=True)
+    labels = ["ธุรกิจ", "การเงิน", "คู่แข่งเดิม", "ผู้เข้าใหม่", "ผู้ขายปัจจัยการผลิต", "ลูกค้า", "สินค้าทดแทน", "การเปลี่ยนแปลง", "KPI", "เงื่อนไขหักล้าง", "แหล่งข้อมูล"]
+    for field, label in zip(THESIS_FIELDS[10:], labels):
+        with st.expander(label):
+            st.text(last[field] or "ไม่มีข้อมูล")
+
+
+with tab_thesis:
+    show_thesis()
